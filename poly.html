@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Polymarket pUSD Transfer</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background: #0f172a;
+            color: #f8fafc;
+            display: flex;
+            justify-content: center;
+            padding: 40px 16px;
+            margin: 0;
+        }
+        .card {
+            background: #1e293b;
+            padding: 28px;
+            border-radius: 12px;
+            width: 100%;
+            max-width: 480px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
+        }
+        h2 {
+            margin-top: 0;
+            font-size: 20px;
+        }
+        label {
+            display: block;
+            font-size: 13px;
+            color: #94a3b8;
+            margin-top: 14px;
+            margin-bottom: 6px;
+        }
+        input {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 10px 12px;
+            border-radius: 8px;
+            border: 1px solid #334155;
+            background: #0f172a;
+            color: #f8fafc;
+            font-size: 14px;
+        }
+        button {
+            width: 100%;
+            padding: 12px;
+            margin-top: 18px;
+            border: none;
+            border-radius: 8px;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+            background: #2563eb;
+            color: white;
+            transition: background 0.2s;
+        }
+        button:hover:not(:disabled) {
+            background: #1d4ed8;
+        }
+        button:disabled {
+            background: #475569;
+            cursor: not-allowed;
+        }
+        .status {
+            margin-top: 16px;
+            padding: 12px;
+            border-radius: 8px;
+            background: #0f172a;
+            font-size: 13px;
+            word-break: break-all;
+            white-space: pre-wrap;
+            color: #cbd5e1;
+            border: 1px solid #334155;
+        }
+        .badge {
+            display: inline-block;
+            padding: 4px 8px;
+            background: #334155;
+            border-radius: 6px;
+            font-size: 12px;
+            margin-bottom: 12px;
+        }
+    </style>
+</head>
+<body>
+<div class="card">
+    <h2>Перевод pUSD с Polymarket Deposit Wallet</h2>
+    <div id="walletBadge" class="badge">MetaMask: не подключен</div>
+
+    <button id="connectBtn" disabled>Загрузка библиотек...</button>
+
+    <label for="depositWallet">Адрес Polymarket Deposit Wallet (Proxy/Safe)</label>
+    <input id="depositWallet" type="text" placeholder="0x..." />
+
+    <label for="relayerKey">Relayer API Key (из настроек Polymarket)</label>
+    <input id="relayerKey" type="password" placeholder="Введите Relayer API Key" />
+
+    <label for="relayerAddress">Relayer API Key Signer Address (или адрес владельца)</label>
+    <input id="relayerAddress" type="text" placeholder="0x..." />
+
+    <label for="recipient">Адрес получателя</label>
+    <input id="recipient" type="text" placeholder="0x..." />
+
+    <label for="amount">Сумма pUSD</label>
+    <input id="amount" type="number" step="0.000001" placeholder="10.5" />
+
+    <button id="sendBtn" disabled>2. Подписать и отправить pUSD</button>
+
+    <div id="status" class="status">Загрузка модулей из CDN...</div>
+</div>
+
+<script type="module">
+    const CDN = "https://esm.sh";
+
+    const connectBtn = document.getElementById("connectBtn");
+    const sendBtn = document.getElementById("sendBtn");
+    const statusEl = document.getElementById("status");
+    const walletBadge = document.getElementById("walletBadge");
+
+    function log(msg) {
+        statusEl.textContent = msg;
+    }
+
+    let viem, chains, pmClient, pmViem;
+
+    try {
+        [viem, chains, pmClient, pmViem] = await Promise.all([
+            import(CDN + "/viem@2"),
+            import(CDN + "/viem@2/chains"),
+            import(CDN + "/@polymarket/client"),
+            import(CDN + "/@polymarket/client/viem")
+        ]);
+        connectBtn.disabled = false;
+        connectBtn.textContent = "1. Подключить MetaMask (Polygon)";
+        log("Библиотеки загружены. Нажмите «1. Подключить MetaMask».");
+    } catch (e) {
+        log("Ошибка загрузки библиотек из CDN: " + (e.message || e));
+    }
+
+    const PUSD_ADDRESS = "0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB";
+    const PUSD_DECIMALS = 6;
+
+    let walletClient = null;
+    let signerAddress = null;
+
+    connectBtn.addEventListener("click", async () => {
+        try {
+            if (!window.ethereum) {
+                log("Ошибка: расширение MetaMask не найдено в браузере.");
+                return;
+            }
+
+            log("Запрос подключения к MetaMask...");
+            const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
+            signerAddress = accounts[0];
+
+            const relayerAddrInput = document.getElementById("relayerAddress");
+            if (!relayerAddrInput.value) {
+                relayerAddrInput.value = signerAddress;
+            }
+
+            try {
+                await window.ethereum.request({
+                    method: "wallet_switchEthereumChain",
+                    params: [{ chainId: "0x89" }],
+                });
+            } catch (switchError) {
+                log("Пожалуйста, переключите сеть в MetaMask на Polygon Mainnet (137).");
+                return;
+            }
+
+            walletClient = viem.createWalletClient({
+                account: signerAddress,
+                chain: chains.polygon,
+                transport: viem.custom(window.ethereum),
+            });
+
+            walletBadge.textContent = `Подключен: ${signerAddress.slice(0, 6)}...${signerAddress.slice(-4)}`;
+            sendBtn.disabled = false;
+            log("MetaMask подключен к Polygon. Заполните поля и нажмите «2. Подписать и отправить pUSD».");
+        } catch (err) {
+            log(`Ошибка подключения: ${err.message || err}`);
+        }
+    });
+
+    sendBtn.addEventListener("click", async () => {
+        const depositWallet = document.getElementById("depositWallet").value.trim();
+        const key = document.getElementById("relayerKey").value.trim();
+        const keyAddress = document.getElementById("relayerAddress").value.trim();
+        const recipient = document.getElementById("recipient").value.trim();
+        const amountStr = document.getElementById("amount").value.trim();
+
+        if (!depositWallet || !key || !keyAddress || !recipient || !amountStr) {
+            log("Ошибка: заполните все поля перед отправкой.");
+            return;
+        }
+
+        try {
+            sendBtn.disabled = true;
+            log("Инициализация Polymarket SecureClient...");
+
+            const client = await pmClient.createSecureClient({
+                wallet: depositWallet,
+                signer: pmViem.signerFrom(walletClient),
+                apiKey: pmClient.relayerApiKey({
+                    key: key,
+                    address: keyAddress,
+                }),
+            });
+
+            const amountRaw = viem.parseUnits(amountStr, PUSD_DECIMALS);
+
+            log("Подпишите EIP-712 запрос на перевод в окне MetaMask...");
+
+            const transfer = await client.transferErc20({
+                tokenAddress: PUSD_ADDRESS,
+                recipientAddress: recipient,
+                amount: amountRaw,
+            });
+
+            log("Транзакция отправлена в релеер, ожидание подтверждения...");
+            const receipt = await transfer.wait();
+
+            log(`Успешно подтверждено!\nРезультат: ${JSON.stringify(receipt, null, 2)}`);
+        } catch (err) {
+            console.error(err);
+            log(`Ошибка при отправке: ${err.message || JSON.stringify(err)}`);
+        } finally {
+            sendBtn.disabled = false;
+        }
+    });
+</script>
+</body>
+</html>

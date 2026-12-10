@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Polymarket pUSD Transfer</title>
+    <title>Polymarket pUSD Transfer (Builder Auth)</title>
     <style>
         body {
             font-family: system-ui, -apple-system, sans-serif;
@@ -86,7 +86,7 @@
 </head>
 <body>
 <div class="card">
-    <h2>Перевод pUSD с Polymarket Deposit Wallet</h2>
+    <h2>Перевод pUSD (Builder API Key)</h2>
     <div id="walletBadge" class="badge">MetaMask: не подключен</div>
 
     <button id="connectBtn" disabled>Загрузка библиотек...</button>
@@ -94,11 +94,14 @@
     <label for="depositWallet">Адрес Polymarket Deposit Wallet (Proxy/Safe)</label>
     <input id="depositWallet" type="text" placeholder="0x..." />
 
-    <label for="relayerKey">Relayer API Key (из настроек Polymarket)</label>
-    <input id="relayerKey" type="password" placeholder="Введите Relayer API Key" />
+    <label for="builderKey">Builder API Key</label>
+    <input id="builderKey" type="text" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
 
-    <label for="relayerAddress">Relayer API Key Signer Address (или адрес владельца)</label>
-    <input id="relayerAddress" type="text" placeholder="0x..." />
+    <label for="builderSecret">Builder Secret</label>
+    <input id="builderSecret" type="password" placeholder="Введите Builder Secret" />
+
+    <label for="builderPassphrase">Builder Passphrase</label>
+    <input id="builderPassphrase" type="password" placeholder="Введите Builder Passphrase" />
 
     <label for="recipient">Адрес получателя</label>
     <input id="recipient" type="text" placeholder="0x..." />
@@ -112,7 +115,7 @@
 </div>
 
 <script type="module">
-    const CDN = "https://esm.sh";
+    const CDN = "https://esm.sh/";
 
     const connectBtn = document.getElementById("connectBtn");
     const sendBtn = document.getElementById("sendBtn");
@@ -123,14 +126,15 @@
         statusEl.textContent = msg;
     }
 
-    let viem, chains, pmClient, pmViem;
+    let viem, chains, pmClient, pmViem, pmNode;
 
     try {
-        [viem, chains, pmClient, pmViem] = await Promise.all([
-            import(CDN + "/viem@2"),
-            import(CDN + "/viem@2/chains"),
-            import(CDN + "/@polymarket/client"),
-            import(CDN + "/@polymarket/client/viem")
+        [viem, chains, pmClient, pmViem, pmNode] = await Promise.all([
+            import(CDN + "viem@2"),
+            import(CDN + "viem@2/chains"),
+            import(CDN + "@polymarket/client"),
+            import(CDN + "@polymarket/client/viem"),
+            import(CDN + "@polymarket/client/node").catch(() => ({}))
         ]);
         connectBtn.disabled = false;
         connectBtn.textContent = "1. Подключить MetaMask (Polygon)";
@@ -155,11 +159,6 @@
             log("Запрос подключения к MetaMask...");
             const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
             signerAddress = accounts[0];
-
-            const relayerAddrInput = document.getElementById("relayerAddress");
-            if (!relayerAddrInput.value) {
-                relayerAddrInput.value = signerAddress;
-            }
 
             try {
                 await window.ethereum.request({
@@ -187,26 +186,33 @@
 
     sendBtn.addEventListener("click", async () => {
         const depositWallet = document.getElementById("depositWallet").value.trim();
-        const key = document.getElementById("relayerKey").value.trim();
-        const keyAddress = document.getElementById("relayerAddress").value.trim();
+        const key = document.getElementById("builderKey").value.trim();
+        const secret = document.getElementById("builderSecret").value.trim();
+        const passphrase = document.getElementById("builderPassphrase").value.trim();
         const recipient = document.getElementById("recipient").value.trim();
         const amountStr = document.getElementById("amount").value.trim();
 
-        if (!depositWallet || !key || !keyAddress || !recipient || !amountStr) {
+        if (!depositWallet || !key || !secret || !passphrase || !recipient || !amountStr) {
             log("Ошибка: заполните все поля перед отправкой.");
             return;
         }
 
         try {
             sendBtn.disabled = true;
-            log("Инициализация Polymarket SecureClient...");
+            log("Инициализация Polymarket SecureClient с Builder API Key...");
+
+            const createBuilderAuth = pmNode.builderApiKey || pmClient.builderApiKey;
+            if (!createBuilderAuth) {
+                throw new Error("Функция builderApiKey не найдена в загруженной версии SDK.");
+            }
 
             const client = await pmClient.createSecureClient({
                 wallet: depositWallet,
                 signer: pmViem.signerFrom(walletClient),
-                apiKey: pmClient.relayerApiKey({
+                apiKey: createBuilderAuth({
                     key: key,
-                    address: keyAddress,
+                    secret: secret,
+                    passphrase: passphrase,
                 }),
             });
 
